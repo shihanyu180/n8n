@@ -1,4 +1,5 @@
 import type { AgentMessage, StreamChunk } from '@n8n/agents';
+import type { AgentTelegramIntegrationSettings } from '@n8n/api-types';
 import { Container } from '@n8n/di';
 import type { ActionEvent, Chat, Message, Thread } from 'chat';
 import type { Logger } from 'n8n-workflow';
@@ -85,6 +86,7 @@ export class AgentChatBridge {
 		private readonly logger: Logger,
 		private readonly n8nProjectId: string,
 		private readonly integrationType: string,
+		private readonly integrationSettings?: AgentTelegramIntegrationSettings,
 	) {
 		this.integration = Container.get(ChatIntegrationRegistry).get(integrationType);
 		if (this.integration?.needsShortCallbackData) {
@@ -106,6 +108,7 @@ export class AgentChatBridge {
 		logger: Logger,
 		n8nProjectId: string,
 		integrationType: string,
+		integrationSettings?: AgentTelegramIntegrationSettings,
 	): AgentChatBridge {
 		const agentExecutor: AgentExecutor = {
 			async *executeForChatPublished({ memory, agentId: aid, message, integrationType }) {
@@ -129,6 +132,7 @@ export class AgentChatBridge {
 			logger,
 			n8nProjectId,
 			integrationType,
+			integrationSettings,
 		);
 	}
 
@@ -139,6 +143,7 @@ export class AgentChatBridge {
 	private registerHandlers(): void {
 		this.chat.onNewMention(async (thread, message) => {
 			try {
+				if (!this.canUserAccess(message.author.userId)) return;
 				await thread.subscribe();
 				await this.executeAndStream(thread, message);
 			} catch (error) {
@@ -148,6 +153,7 @@ export class AgentChatBridge {
 
 		this.chat.onSubscribedMessage(async (thread, message) => {
 			try {
+				if (!this.canUserAccess(message.author.userId)) return;
 				await this.executeAndStream(thread, message);
 			} catch (error) {
 				await this.postErrorToThread(thread, error);
@@ -156,6 +162,7 @@ export class AgentChatBridge {
 
 		this.chat.onAction(async (event) => {
 			try {
+				if (!this.canUserAccess(event.user.userId)) return;
 				await this.handleAction(event);
 			} catch (error) {
 				await this.postErrorToThread(event.thread, error);
@@ -166,6 +173,10 @@ export class AgentChatBridge {
 	/** Release long-lived resources (callback store timer). */
 	dispose(): void {
 		this.callbackStore?.dispose();
+	}
+
+	private canUserAccess(userId: string): boolean {
+		return this.integration?.isUserAllowed?.(userId, this.integrationSettings) ?? true;
 	}
 
 	// ---------------------------------------------------------------------------
